@@ -325,6 +325,7 @@ const say = (...args) => {
    football-data.org supplies the results and a second opinion. */
 import { readFileSync, appendFileSync } from "node:fs";
 import { firebaseAuthHeader } from "./firebase-token.mjs";
+import { updateOdds } from "./fetch-odds.mjs";
 
 const HOUR = 3600, DAY = 24 * HOUR;
 const FD_STARTED = new Set(["IN_PLAY","PAUSED","SUSPENDED","FINISHED","AWARDED"]);
@@ -452,6 +453,9 @@ let state=null, failed=false;
 for(;;){
   try{ state=await main(); failed=false; }
   catch(err){ failed=true; say("ERROR",err?.message||String(err)); }
+  /* Betable prices are an extra: trouble there never stops the results. */
+  try{ await updateOdds((process.env.FIREBASE_DB_URL||"").trim().replace(/\/$/,""),ROOT,firebaseAuthHeader,["1","true"].includes(String(process.env.DRY_RUN||"").toLowerCase())); }
+  catch(err){ say("prices not updated:",err?.message||String(err)); }
   if(!looping||!state?.next) break;
   const wake=failed?Date.now()+HOUR/2*1000:Math.max(state.next*1000,Date.now()+1000);
   if(wake-began>LIMIT){

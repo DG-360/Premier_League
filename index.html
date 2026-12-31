@@ -3133,15 +3133,11 @@ function viewRules(){
     + "free week at the top.</li>"
     + "<li>Badges are for glory only — they don't add to your points.</li>"
     + "</ul></div></div>"
-    + '<div class="panel"><div class="panel-h"><h3>Betable</h3><small>crowd + calibrated model</small></div>'
-    + '<div class="prose"><ul>'
-    + "<li><b>Two independent signals must agree.</b> The weighted crowd chooses H/D/A and the historical football model separately produces calibrated Home/Draw/Away probabilities.</li>"
-    + "<li><b>Every registered player must predict the match.</b> Scoreboard #1 counts twice. With 14 players, 13 agreeing qualifies the crowd gate only when #1 is one of those 13.</li>"
-    + "<li><b>The model is selected chronologically:</b> older seasons train it, 2023/24 validates it, and 2024/25 plus 2025/26 are later tests. Log loss and calibration matter more than raw accuracy.</li>"
-    + "<li><b>One 3–5 leg combo and two individuals</b> are shown only from matches that pass both gates. No weak match is added just to fill a ticket.</li>"
-    + "<li><b>Important injuries and manager/tactical/formation changes</b> are a bounded veto-only live adjustment. Until enough dated context is archived and backtested, M3 may remove confidence but cannot create a Betable qualification.</li>"
-    + "<li>Model percentages are estimates, not guarantees, and Betable does not claim profit without comparing against market odds.</li>"
-    + "</ul></div></div>"
+    + '<div class="panel"><div class="panel-h"><h3>Betable</h3><small>Kalshi + DraftKings prices</small></div><div class="prose"><ul>'
+    + '<li><b>The percentages come from betting prices</b> on Kalshi and DraftKings, with the bookmaker\'s margin removed and the two averaged.</li>'
+    + '<li><b>Banker</b>: a win with a 75% chance or more. <b>Strong</b>: a win at 65-75%. <b>Safe</b>: win or draw at 85% or more. Other matches get no suggestion.</li>'
+    + '<li><b>Combos</b> need every pick to be right, so the chance drops with each match added.</li>'
+    + '<li>These are estimates, not guarantees. Over past seasons $1 on picks like these gave back about $0.96 on average.</li></ul></div></div>'
 
     + '<div class="panel"><div class="panel-h"><h3>Fanzone</h3><small>this week only</small></div>'
     + '<div class="prose"><ul>'
@@ -3568,5 +3564,6 @@ document.addEventListener("keydown", e => {
   if (e.key === "ArrowRight") jump(1);
 });
 </script>
+<script src="assets/betable-odds.js?v=1"></script>
 </body>
 </html>

@@ -48,3 +48,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run fetch-results.yml --repo "$GITHUB_REPOSITORY" --ref main
+      - name: Stop GitHub pausing the schedule after 60 days without commits
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow enable fetch-results.yml --repo "$GITHUB_REPOSITORY"
