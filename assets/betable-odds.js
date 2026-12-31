@@ -12,11 +12,11 @@
   /* What $1 returns, stake included. Kalshi: price plus its usual fee, 7% x price x (1 - price). */
   const kalPay = price => 1 / (price + 0.07 * price * (1 - price));
 
-  function pick(m, o){
+  function pick(m, o, notLose){
     if (!o || !Array.isArray(o.p)) return null;
     const [h, d, a] = o.p, home = h >= a, win = Math.max(h, a), opp = home ? 2 : 0, w = home ? 0 : 2;
     const team = teamNm(home ? m.h : m.a);
-    const level = win >= .75 ? "BANKER" : win >= .65 ? "STRONG" : win + d >= .85 ? "SAFE" : null, safe = level === "SAFE";
+    const level = notLose ? (win + d >= .8 ? "SAFE" : null) : win >= .75 ? "BANKER" : win >= .65 ? "STRONG" : win + d >= .85 ? "SAFE" : null, safe = level === "SAFE";
     return { m, o, level, safe, side: w, prob: safe ? win + d : win, text: team + (safe ? " to win or draw" : " to win"),
       dk: o.dk ? (safe ? 1 / (1 / o.dk[w] + 1 / o.dk[1]) : o.dk[w]) : null,
       kal: o.kal ? kalPay(safe ? 1 - o.kal[opp].b : o.kal[w].a) : null };
@@ -33,8 +33,9 @@
   }
   function combo(list){
     const chance = list.reduce((s, x) => s * x.prob, 1), all = k => list.every(x => x[k]) ? list.reduce((s, x) => s * x[k], 1) : null;
+    const low = ["dk", "kal"].map(all).some(x => x && x < 1) ? '<br><span class="bo-w">Pays back less than your $1 on at least one site, even if right</span>' : "";
     return '<div class="bo-c"><div class="t"><b class="p">' + list.length + " picks together</b><b class=\"p\">" + pct(chance) + "</b></div><small>"
-      + list.map(x => esc(x.text)).join(" + ") + "</small><br>$1 becomes, if all are right: " + pays({ dk: all("dk"), kal: all("kal") }) + "</div>";
+      + list.map(x => esc(x.text)).join(" + ") + "</small><br>$1 becomes, if all are right: " + pays({ dk: all("dk"), kal: all("kal") }) + low + "</div>";
   }
   function record(){
     const rows = ALL.map(m => ({ x: pick(m, betOdds[m.id]), r: results[m.id] })).filter(z => z.r && z.x && z.x.level);
@@ -48,10 +49,13 @@
     const open = (MW[week - 1] || []).filter(m => !locked(m) && !results[m.id]);
     const list = open.map(m => { const o = betOdds[m.id]; return { m, x: o && now - o.at < 36 * 3600 ? pick(m, o) : null }; });
     const good = list.map(z => z.x).filter(x => x && x.level).sort((a, b) => b.prob - a.prob), rest = list.filter(z => !z.x || !z.x.level);
+    const safer = list.map(z => z.x && pick(z.m, z.x.o, true)).filter(x => x && x.level).sort((a, b) => b.prob - a.prob);
     const head = (t, s) => '<div class="panel-h"><h3>' + t + "</h3><small>" + s + "</small></div>";
     return '<div class="panel"><div class="bt-hero"><h2>BETABLE · ' + esc(title) + "</h2><p>Win, draw or lose, from Kalshi and DraftKings prices</p></div>"
       + head("Suggestions", "chance of being right") + (good.length ? good.map(card).join("") : '<div class="bt-empty">No match is safe enough to suggest.</div>')
       + (good.length > 1 ? head("Combo", "every pick must be right") + combo(good.slice(0, 2)) + (good.length > 2 ? combo(good.slice(0, 3)) : "") : "")
+      + (safer.length > 1 ? head("Safer combo", "win or draw, 80%+ each") + combo(safer.slice(0, 2)) + (safer.length > 2 ? combo(safer.slice(0, 3)) : "")
+        + '<div class="bo-c"><small>Right more often, but pays very little: past combos like these gave back about $0.82-0.89 per $1.</small></div>' : "")
       + (rest.length ? head("No suggestion", "home · draw · away") + rest.map(z => '<div class="bo-c t"><span>' + game(z.m) + "</span><small>" + (z.x ? z.x.o.p.map(pct).join(" · ") : "no fresh prices") + "</small></div>").join("") : "")
       + head("Track record", "last price before kick-off") + record()
       + '<div class="bo-c"><small>Returns include your $1 and are estimates; prices move. Over past seasons, betting $1 on picks like these gave back about $0.96 on average, and combos usually less. For fun, not a way to earn money. 18+</small></div></div>';
