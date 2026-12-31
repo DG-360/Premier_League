@@ -1,0 +1,5 @@
+node_modules/
+*service-account*.json
+*firebase-adminsdk*.json
+temp-passwords*
+*.log

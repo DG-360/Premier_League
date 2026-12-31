@@ -317,313 +317,128 @@ const say = (...args) => {
    MAIN
    ═══════════════════════════════════════════════════════════════════════════ */
 
-async function main() {
 
-  const token =
-    (process.env.FOOTBALL_DATA_TOKEN || "").trim();
-
-  const dbUrl =
-    (process.env.FIREBASE_DB_URL || "")
-      .trim()
-      .replace(/\/$/, "");
-
-  const dry =
-    process.env.DRY_RUN === "1" ||
-    process.env.DRY_RUN === "true";
-
-
-  /* ───────────────────────────────────────────────────────────────────────
-     Configuration validation
-     ─────────────────────────────────────────────────────────────────────── */
-
-  if (!token) {
-    say("MISSING CONFIG — FOOTBALL_DATA_TOKEN is empty");
-    process.exit(1);
-  }
-
-
-  if (!dbUrl) {
-    say("MISSING CONFIG — FIREBASE_DB_URL is empty");
-    process.exit(1);
-  }
-
-
-  if (!dbUrl.startsWith("https://")) {
-    say("INVALID CONFIG — FIREBASE_DB_URL must begin with https://");
-    process.exit(1);
-  }
-
-
-  say(dry
-    ? "DRY RUN — nothing will be written"
-    : "LIVE RUN"
-  );
-
-
-  /* ───────────────────────────────────────────────────────────────────────
-     STEP 1 — Read Premier League matches from football-data.org
-
-     No season/status query is used here.
-
-     football-data.org defaults this competition endpoint to the
-     current season. We filter FINISHED matches ourselves below.
-     ─────────────────────────────────────────────────────────────────────── */
-
-  const footballUrl =
-    "https://api.football-data.org/v4/competitions/PL/matches";
-
-
-  say("requesting Premier League matches from football-data.org");
-
-
-  const api = await fetch(
-    footballUrl,
-    {
-      method: "GET",
-
-      headers: {
-        "X-Auth-Token": token,
-        "Accept": "application/json"
-      }
-    }
-  );
-
-
-  /* Print the API's real error message if something goes wrong.
-
-     This is important because "HTTP 400" by itself does not explain
-     whether the problem is the token, competition, parameters, etc.
-  */
-  if (!api.ok) {
-
-    const responseText =
-      await api.text().catch(() => "");
-
-
-    say(`FOOTBALL-DATA ERROR ${api.status}`);
-
-
-    if (responseText) {
-      say(`football-data response: ${responseText}`);
-    }
-
-
-    if (api.status === 400) {
-      say(
-        "The football-data request was rejected as invalid. " +
-        "Check the response message above."
-      );
-    }
-
-
-    if (api.status === 401) {
-      say(
-        "Authentication failed — check the TK2 football-data.org token."
-      );
-    }
-
-
-    if (api.status === 403) {
-      say(
-        "Access denied — check the football-data.org token/account permissions."
-      );
-    }
-
-
-    if (api.status === 429) {
-      say(
-        "Rate limited — the next scheduled run will retry automatically."
-      );
-    }
-
-
-    process.exit(1);
-  }
-
-
-  const data = await api.json();
-
-
-  const allMatches =
-    Array.isArray(data.matches)
-      ? data.matches
-      : [];
-
-
-  const finishedMatches =
-    allMatches.filter(
-      match => match.status === "FINISHED"
-    );
-
-
-  say(
-    `football-data returned ${allMatches.length} total match(es)`
-  );
-
-  say(
-    `${finishedMatches.length} match(es) are FINISHED`
-  );
-
-
-  /* ───────────────────────────────────────────────────────────────────────
-     STEP 2 — Read existing results from Firebase
-     ─────────────────────────────────────────────────────────────────────── */
-
-  const firebaseResultsUrl =
-    `${dbUrl}/${ROOT}/results.json`;
-
-
-  const currentResponse =
-    await fetch(firebaseResultsUrl);
-
-
-  if (!currentResponse.ok) {
-
-    const responseText =
-      await currentResponse.text().catch(() => "");
-
-
-    say(
-      `FIREBASE READ ERROR ${currentResponse.status}`
-    );
-
-
-    if (responseText) {
-      say(`Firebase response: ${responseText}`);
-    }
-
-
-    process.exit(1);
-  }
-
-
-  const existing =
-    (await currentResponse.json()) || {};
-
-
-  say(
-    `database already holds ${Object.keys(existing).length} result(s)`
-  );
-
-
-  /* ───────────────────────────────────────────────────────────────────────
-     STEP 3 — Determine which scores are missing
-     ─────────────────────────────────────────────────────────────────────── */
-
-  const {
-    writes,
-    skipped,
-    unmapped
-  } = buildUpdates(
-    finishedMatches,
-    existing
-  );
-
-
-  const ids =
-    Object.keys(writes);
-
-
-  if (unmapped.length) {
-
-    say(
-      "COULD NOT MAP (check these team names):",
-      unmapped.join(" | ")
-    );
-
-  } else {
-
-    say("could not map: none");
-  }
-
-
-  say(`already had: ${skipped.length}`);
-
-  say(`to add: ${ids.length}`);
-
-
-  for (const id of ids) {
-
-    say(
-      `   ${id} = ${writes[id].h}-${writes[id].a}`
-    );
-  }
-
-
-  /* ───────────────────────────────────────────────────────────────────────
-     STEP 4 — Dry run stops here
-     ─────────────────────────────────────────────────────────────────────── */
-
-  if (dry) {
-
-    say("DRY RUN complete — nothing written");
-
-    return;
-  }
-
-
-  /* Nothing new */
-  if (!ids.length) {
-
-    say("nothing new to write");
-
-    return;
-  }
-
-
-  /* ───────────────────────────────────────────────────────────────────────
-     STEP 5 — Write missing scores to Firebase
-     ─────────────────────────────────────────────────────────────────────── */
-
-  const put =
-    await fetch(
-      firebaseResultsUrl,
-      {
-        method: "PATCH",
-
-        headers: {
-          "Content-Type": "application/json"
-        },
-
-        body: JSON.stringify(writes)
-      }
-    );
-
-
-  if (!put.ok) {
-
-    const responseText =
-      await put.text().catch(() => "");
-
-
-    say(`FIREBASE WRITE ERROR ${put.status}`);
-
-
-    if (responseText) {
-      say(`Firebase response: ${responseText}`);
-    }
-
-
-    process.exit(1);
-  }
-
-
-  say(
-    `WROTE ${ids.length} result(s) — points are live`
-  );
+/* ── Kick-off times ─────────────────────────────────────────────────────────
+   The Premier League's own fixture feed decides every kick-off time, because
+   matches are often moved for TV. The site locks predictions by these times.
+   football-data.org supplies the results and a second opinion. */
+import { readFileSync, appendFileSync } from "node:fs";
+import { firebaseAuthHeader } from "./firebase-token.mjs";
+
+const HOUR = 3600, DAY = 24 * HOUR;
+const FD_STARTED = new Set(["IN_PLAY","PAUSED","SUSPENDED","FINISHED","AWARDED"]);
+const PL_STARTED = new Set(["FirstHalf","HalfTime","SecondHalf","FullTime"]);
+const when = k => new Date(k * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+
+async function getJson(url,opts={}){
+  const r=await fetch(url,opts), txt=await r.text();
+  if(!r.ok) throw new Error(`${r.status} ${txt.slice(0,300)}`);
+  return txt?JSON.parse(txt):null;
 }
 
+/* The fixtures built into index.html: ids and opponents never change. */
+function siteFixtures(){
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  return JSON.parse(html.match(/const\s+FIXTURES\s*=\s*(\[[\s\S]*?\])\s*;/)[1])
+    .flatMap((week, i) => week.map(([h, a, k]) => ({ id: `${i + 1}_${h}_${a}`, mw: i + 1, h, a, k })));
+}
 
-/* Actually execute the fetcher when GitHub Actions runs:
+/* "2027-01-01 20:00:00" in London time to Unix seconds. */
+function londonSeconds(text){
+  const utc = Date.parse(text.replace(" ", "T") + "Z") / 1000;
+  const hour = new Date(utc * 1000).toLocaleString("en-GB", { timeZone: "Europe/London", hour: "2-digit", hourCycle: "h23" });
+  return utc - ((Number(hour) - new Date(utc * 1000).getUTCHours() + 24) % 24) * HOUR;
+}
 
-     node scripts/fetch-results.mjs
-*/
-main().catch(error => {
+async function officialMatches(){
+  const out = new Map(); let next = "";
+  for (let page = 0; page < 8; page++){
+    const d = await getJson("https://sdp-prem-prod.premier-league-prod.pulselive.com/api/v2/matches?competition=8&season=2026&_limit=100" + (next ? "&_next=" + encodeURIComponent(next) : ""));
+    for (const m of d.data) if (m.kickoff) out.set(`${m.matchWeek}_${m.homeTeam.abbr}_${m.awayTeam.abbr}`, { k: londonSeconds(m.kickoff), status: m.period });
+    next = d.pagination?._next; if (!next) break;
+  }
+  if (!out.size) throw new Error("empty list");
+  return out;
+}
 
-  say(
-    "UNEXPECTED ERROR:",
-    error?.message || String(error)
-  );
+/* When to look again, given the kick-offs that have no result yet: once an hour
+   before kick-off (has the time moved?), then for results from one hour after
+   kick-off, every 30 minutes. Null when no match is near. */
+function nextCheck(kickoffs, now){
+  const near = kickoffs.filter(k => k > now - 6 * HOUR && k < now + 10 * HOUR);
+  if (!near.length) return null;
+  return Math.min(...near.map(k => k - HOUR > now + 60 ? k - HOUR : k + HOUR > now ? k + HOUR : now + HOUR / 2));
+}
 
-  process.exit(1);
-});
+async function main(){
+  const token=(process.env.FOOTBALL_DATA_TOKEN||"").trim(), dbUrl=(process.env.FIREBASE_DB_URL||"").trim().replace(/\/$/,"");
+  const dry=["1","true"].includes(String(process.env.DRY_RUN||"").toLowerCase());
+  if(!token) throw new Error("FOOTBALL_DATA_TOKEN is empty");
+  if(!dbUrl.startsWith("https://")) throw new Error("FIREBASE_DB_URL must be https://...");
+  const db=x=>getJson(`${dbUrl}/${ROOT}/${x}.json`);
+  const quiet=(label,p)=>p.catch(e=>{ say(label,"unavailable:",e?.message||String(e)); return null; });
+  const [api,official,results,fixtures0,kick0,check0]=await Promise.all([
+    quiet("football-data",getJson("https://api.football-data.org/v4/competitions/PL/matches",{headers:{"X-Auth-Token":token,"Accept":"application/json"}})),
+    quiet("official list",officialMatches()),
+    db("results").then(x=>x||{}), db("fixtures").then(x=>x||{}), db("kickoffs").then(x=>x||{}), db("meta/fixtureCheck")]);
+  if(!api&&!official) throw new Error("no fixture source could be reached");
+
+  const now=Math.floor(Date.now()/1000), updates={}, problems=[], changes=[], site=siteFixtures(), final={};
+  const second=new Map();
+  for(const m of api?.matches||[]){ const id=matchId(m), k=Date.parse(m.utcDate)/1000; if(id&&Number.isFinite(k)) second.set(id,{k,status:m.status}); }
+  const {writes,unmapped}=buildUpdates(api?.matches||[],results);
+  if(!api) problems.push("football-data.org could not be reached, so no new results were fetched");
+  for(const x of unmapped) problems.push(`Result not saved, unknown team name: ${x}`);
+
+  for(const m of site){
+    const o=official?.get(m.id), s=second.get(m.id), old=fixtures0[m.id], name=`${m.h} v ${m.a} (MW${m.mw})`;
+    let k=o?o.k:s?s.k:old?old.k:m.k;
+    const soon=k>now-3*HOUR&&k<now+14*DAY;
+    if(official&&!o&&soon) problems.push(`${name} was not found in the Premier League's list`);
+    if(!official&&k>now&&k<now+DAY) problems.push(`${name} starts within a day but the Premier League's list could not be checked`);
+    if(o&&s&&s.k!==o.k&&soon) say(`note: ${name}: football-data says ${when(s.k)}, using official ${when(o.k)}`);
+    const started=(o&&PL_STARTED.has(o.status))||(s&&FD_STARTED.has(s.status))||!!results[m.id]||!!writes[m.id];
+    if(started&&k>now) k=old&&old.k<=now?old.k:now-1;
+    if(!started&&old&&old.k<=now&&k>now&&!o){ problems.push(`${name}: a later time was offered after kick-off without the Premier League confirming it; kept locked`); k=old.k; }
+    if(old&&old.k!==k) changes.push(`${name}: kick-off moved from ${when(old.k)} to ${when(k)}`);
+    if(kick0[m.id]&&kick0[m.id]!==k){
+      if(started&&kick0[m.id]>now) updates[`kickoffs/${m.id}`]=null;
+      else if(soon) problems.push(`${name}: the time set by an admin (${when(kick0[m.id])}) differs from ${when(k)}`);
+    }
+    final[m.id]=k;
+    updates[`fixtures/${m.id}`]={id:m.id,h:m.h,a:m.a,mw:m.mw,k,...(o?{checked:now}:old?.checked?{checked:old.checked}:{})};
+  }
+  for(const [id,r] of Object.entries(writes)) if(final[id]) updates[`results/${id}`]=r;
+  /* The database rules close the champion picks when matchweek 3 starts. */
+  updates["meta/titleDeadline"]=Math.min(...site.filter(m=>m.mw===3).map(m=>(kick0[m.id]||final[m.id])*1000));
+  updates["meta/fixtureCheck"]={at:Date.now(),official:!!official,problems:problems.slice(0,20),
+    ...(changes.length?{changes:changes.slice(0,20),changedAt:Date.now()}:{changes:check0?.changes||null,changedAt:check0?.changedAt||null})};
+  for(const x of changes) say("changed:",x);
+  for(const x of problems) say("PROBLEM:",x);
+  say(`${site.length} fixtures · ${Object.keys(writes).length} new results · official list: ${official?official.size:"none"}`);
+  if(dry){ say("DRY RUN — nothing written"); return {next:null,problems}; }
+  const r=await fetch(`${dbUrl}/${ROOT}.json`,{method:"PATCH",headers:{"Content-Type":"application/json",...await firebaseAuthHeader()},body:JSON.stringify(updates)});
+  if(!r.ok) throw new Error(`Firebase write failed ${r.status}: ${(await r.text()).slice(0,300)}`);
+  say("Firebase sync complete");
+  return {next:nextCheck(site.filter(m=>!results[m.id]&&!writes[m.id]).map(m=>final[m.id]),now),problems};
+}
+
+/* Near matches, stay alive for up to 5h20 and then ask the workflow to start
+   a fresh run. Problems make the run fail, so GitHub emails the owner. */
+const began=Date.now(), looping=process.env.LOOP==="1", LIMIT=5.33*HOUR*1000;
+let state=null, failed=false;
+for(;;){
+  try{ state=await main(); failed=false; }
+  catch(err){ failed=true; say("ERROR",err?.message||String(err)); }
+  if(!looping||!state?.next) break;
+  const wake=failed?Date.now()+HOUR/2*1000:Math.max(state.next*1000,Date.now()+1000);
+  if(wake-began>LIMIT){
+    /* Too long for this run: wait out most of it, then hand over. */
+    await new Promise(r=>setTimeout(r,Math.max(0,began+LIMIT-Date.now())));
+    break;
+  }
+  say("next check:",when(Math.floor(wake/1000)));
+  await new Promise(r=>setTimeout(r,wake-Date.now()));
+}
+if(looping&&state?.next&&process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT,"again=true\n");
+if(failed||state?.problems?.length) process.exitCode=1;

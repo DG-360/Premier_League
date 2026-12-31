@@ -1,10 +1,12 @@
 name: Fetch Premier League results
 
 on:
+  push:
+    branches: [main]
   schedule:
-    # Check once per hour at minute 17 UTC.
-    - cron: '17 * * * *'
-
+    # GitHub often delays these by hours, so near a match the script stays
+    # running. It looks for results from 1 hour after kick-off, every 30 minutes.
+    - cron: '7,37 * * * *'
   workflow_dispatch:
     inputs:
       dry:
@@ -15,28 +17,34 @@ on:
 
 permissions:
   contents: read
+  actions: write   # lets a long matchday run start the next one
 
 concurrency:
   group: premier-league-result-fetch
   cancel-in-progress: false
 
 jobs:
-  fetch:
+  sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-
+    timeout-minutes: 350
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
-
+        uses: actions/checkout@v4
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v4
         with:
           node-version: '24'
-
-      - name: Fetch and write results
+      - name: Sync kick-off times and results
+        id: sync
         env:
           FOOTBALL_DATA_TOKEN: ${{ secrets.TK2 }}
-          FIREBASE_DB_URL: https://world-cup-2026-predictio-7c7b2-default-rtdb.firebaseio.com
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_DB_URL: https://cppl2027-default-rtdb.firebaseio.com
           DRY_RUN: ${{ inputs.dry || false }}
+          LOOP: '1'
         run: node scripts/fetch-results.mjs
+      - name: Continue in a fresh run while matches are on
+        if: always() && steps.sync.outputs.again == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run fetch-results.yml --repo "$GITHUB_REPOSITORY" --ref main

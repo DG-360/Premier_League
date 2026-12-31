@@ -536,9 +536,23 @@ def parse_site_fixtures(index_path: Path) -> List[dict]:
     return out
 
 
-def http_json(url: str, method="GET", payload=None, timeout=30):
+def firebase_auth_header() -> dict:
+    """Short-lived token from the FIREBASE_SERVICE_ACCOUNT secret, for writing."""
+    raw = os.environ.get("FIREBASE_SERVICE_ACCOUNT", "").strip()
+    if not raw:
+        raise SystemExit("FIREBASE_SERVICE_ACCOUNT secret is missing")
+    from google.auth.transport.requests import Request
+    from google.oauth2 import service_account
+    creds = service_account.Credentials.from_service_account_info(json.loads(raw), scopes=[
+        "https://www.googleapis.com/auth/firebase.database",
+        "https://www.googleapis.com/auth/userinfo.email"])
+    creds.refresh(Request())
+    return {"Authorization": f"Bearer {creds.token}"}
+
+
+def http_json(url: str, method="GET", payload=None, timeout=30, headers=None):
     data = None
-    headers = {"User-Agent": "betable-model/1.0"}
+    headers = {"User-Agent": "betable-model/1.0", **(headers or {})}
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
         headers["Content-Type"] = "application/json"
@@ -680,6 +694,9 @@ def main() -> None:
     if db_url:
         try:
             results = http_json(f"{db_url}/{ROOT}/results.json") or {}
+            synced = http_json(f"{db_url}/{ROOT}/fixtures.json") or {}
+            for f in fixtures:
+                f["k"] = int((synced.get(f["id"]) or {}).get("k") or f["k"])
         except Exception as e:
             print(f"[betable-model] Firebase read warning: {e}", file=sys.stderr)
 
@@ -739,7 +756,7 @@ def main() -> None:
             "modelMeta": meta,
             "modelPredictions": predictions,
         }
-        http_json(f"{db_url}/{ROOT}.json", method="PATCH", payload=patch)
+        http_json(f"{db_url}/{ROOT}.json", method="PATCH", payload=patch, headers=firebase_auth_header())
         print(f"[betable-model] published {len(predictions)} base prediction(s) for MW{week}")
 
 
