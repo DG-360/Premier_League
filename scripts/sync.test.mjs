@@ -25,11 +25,22 @@ if (process.env.SYNC_CASE){
   const base = () => { const c = { fd: [], pl: [], db: { results: {}, fixtures: {} } };
     for (const m of site){ const done = m.mw < 19;
       c.fd.push({ matchday: m.mw, utcDate: new Date(m.k * 1000).toISOString(), status: done ? "FINISHED" : "TIMED", homeTeam: { name: NAMES[m.h] }, awayTeam: { name: NAMES[m.a] }, score: { fullTime: done ? { home: 1, away: 0 } : { home: null, away: null } } });
-      c.pl.push({ matchWeek: m.mw, homeTeam: { abbr: m.h }, awayTeam: { abbr: m.a }, kickoff: london(m.k), period: done ? "FullTime" : "PreMatch" });
+      c.pl.push({ matchWeek: m.mw, homeTeam: { abbr: m.h, score: done ? 1 : undefined }, awayTeam: { abbr: m.a, score: done ? 0 : undefined }, kickoff: london(m.k), period: done ? "FullTime" : "PreMatch" });
       c.db.fixtures[m.id] = { id: m.id, k: m.k }; if (done) c.db.results[m.id] = { h: 1, a: 0 }; }
     return c; };
   const set = (c, k) => { c.pl[X].kickoff = london(k); };
+  /* Match X has just finished: football-data says 0-1. */
+  const over = (c, hours, period, h, a) => { c.db.fixtures[id].k = now - hours * H; set(c, now - hours * H);
+    Object.assign(c.fd[X], { utcDate: new Date((now - hours * H) * 1000).toISOString(), status: "FINISHED", score: { fullTime: { home: 0, away: 1 } } });
+    c.pl[X].period = period; c.pl[X].homeTeam.score = h; c.pl[X].awayTeam.score = a; };
+  const res = r => r.w[`results/${id}`];
   const cases = {
+    "score confirmed: saved": [c => over(c, 2, "FullTime", 0, 1), r => r.exit === 0 && res(r).h === 0 && res(r).a === 1],
+    "scores differ: not saved, reported": [c => over(c, 2, "FullTime", 0, 0), r => r.exit === 1 && !res(r)],
+    "official match still running: wait": [c => over(c, 2, "SecondHalf", 0, 1), r => r.exit === 0 && !res(r)],
+    "official list down after a match: wait": [c => { over(c, 2, "FullTime", 0, 1); c.pl = null; }, r => !res(r)],
+    "still unconfirmed after 7 hours: saved, reported": [c => { over(c, 7, "SecondHalf", 0, 1); }, r => r.exit === 1 && res(r)?.a === 1],
+    "saved score is wrong: reported, not changed": [c => { c.db.results[site[0].id] = { h: 0, a: 1 }; }, r => r.exit === 1 && !(`results/${site[0].id}` in r.w)],
     "all in order": [c => c, r => r.exit === 0 && k(r) === site[X].k && Object.keys(r.w).filter(x => x.startsWith("results/")).length === 0],
     "summer time is converted": [c => { set(c, Date.UTC(2027, 4, 15, 14) / 1000); }, r => k(r) === Date.UTC(2027, 4, 15, 14) / 1000],
     "official time wins": [c => { set(c, now + 20 * H); }, r => r.exit === 0 && k(r) === now + 20 * H && r.w["meta/fixtureCheck"].changes.length === 1],

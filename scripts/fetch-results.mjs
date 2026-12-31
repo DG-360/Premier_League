@@ -5,7 +5,8 @@
    - Pull Premier League match results from football-data.org.
    - Keep only matches whose status is FINISHED.
    - Match them to the fixture IDs used by the predictor.
-   - Write missing results to Firebase.
+   - Write missing results to Firebase once the Premier League's own list shows
+     the same final score. Saved scores are compared again on every run.
    - Never overwrite a score already stored in Firebase.
 
    Environment variables supplied by GitHub Actions:
@@ -354,11 +355,31 @@ async function officialMatches(){
   const out = new Map(); let next = "";
   for (let page = 0; page < 8; page++){
     const d = await getJson("https://sdp-prem-prod.premier-league-prod.pulselive.com/api/v2/matches?competition=8&season=2026&_limit=100" + (next ? "&_next=" + encodeURIComponent(next) : ""));
-    for (const m of d.data) if (m.kickoff) out.set(`${m.matchWeek}_${m.homeTeam.abbr}_${m.awayTeam.abbr}`, { k: londonSeconds(m.kickoff), status: m.period });
+    for (const m of d.data) if (m.kickoff) out.set(`${m.matchWeek}_${m.homeTeam.abbr}_${m.awayTeam.abbr}`, { k: londonSeconds(m.kickoff), status: m.period,
+      score: m.period === "FullTime" && Number.isInteger(m.homeTeam.score) && Number.isInteger(m.awayTeam.score) ? { h: m.homeTeam.score, a: m.awayTeam.score } : null });
     next = d.pagination?._next; if (!next) break;
   }
   if (!out.size) throw new Error("empty list");
   return out;
+}
+
+/* A new score is saved only when the official final score is the same. If there
+   is no official final score, wait up to 6 hours, then save it and report it.
+   Saved scores are never changed here, only reported when they differ. */
+function checkScores(site, final, official, results, writes, now, problems){
+  for (const m of site){
+    const name = `${m.h} v ${m.a} (MW${m.mw})`, o = official?.get(m.id)?.score, w = writes[m.id], r = results[m.id];
+    if (r && o && (r.h !== o.h || r.a !== o.a)) problems.push(`${name}: the site has ${r.h}-${r.a} but the Premier League says ${o.h}-${o.a}; please correct it`);
+    if (!w) continue;
+    if (o){
+      if (w.h === o.h && w.a === o.a) continue;
+      problems.push(`${name}: result not saved, football-data says ${w.h}-${w.a} but the Premier League says ${o.h}-${o.a}`);
+      delete writes[m.id];
+    } else if (final[m.id] > now - 6 * HOUR){
+      say(`${name}: ${w.h}-${w.a} is waiting for the Premier League's final score`);
+      delete writes[m.id];
+    } else problems.push(`${name}: ${w.h}-${w.a} was saved without the Premier League confirming it`);
+  }
 }
 
 /* When to look again, given the kick-offs that have no result yet: once an hour
@@ -408,6 +429,7 @@ async function main(){
     final[m.id]=k;
     updates[`fixtures/${m.id}`]={id:m.id,h:m.h,a:m.a,mw:m.mw,k,...(o?{checked:now}:old?.checked?{checked:old.checked}:{})};
   }
+  checkScores(site,final,official,results,writes,now,problems);
   for(const [id,r] of Object.entries(writes)) if(final[id]) updates[`results/${id}`]=r;
   /* The database rules close the champion picks when matchweek 3 starts. */
   updates["meta/titleDeadline"]=Math.min(...site.filter(m=>m.mw===3).map(m=>(kick0[m.id]||final[m.id])*1000));
