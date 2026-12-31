@@ -44,14 +44,27 @@
     return '<div class="bo-c"><b>' + ok.length + " of " + rows.length + " right</b> · $1 on each: " + usd(rows.length) + " became " + usd(back) + "</div>";
   }
 
+  /* The next round to suggest, from matches that have not started. A postponed
+     match, days away from the rest of its round, does not hold the page back;
+     it is shown with whichever round it is finally played in. */
+  function nextRound(all, open, ko){
+    const rounds = {}; all.forEach(m => (rounds[m.mw] = rounds[m.mw] || []).push(ko(m)));
+    const usual = m => { const k = rounds[m.mw].slice().sort((a, b) => a - b); return Math.abs(ko(m) - k[k.length >> 1]) < 5 * 86400; };
+    const list = open.slice().sort((a, b) => ko(a) - ko(b)), first = list.find(usual) || list[0];
+    if (!first) return null;
+    const main = list.filter(m => m.mw === first.mw && usual(m) === usual(first)), end = Math.max(...main.map(ko));
+    return { mw: first.mw, matches: list.filter(m => main.includes(m) || (!usual(m) && ko(m) <= end)) };
+  }
+
   window.viewBetable = function(){
-    const now = Date.now() / 1000, week = betableMW(), title = typeof roundName === "function" ? roundName(week) : "MW " + week;
-    const open = (MW[week - 1] || []).filter(m => !locked(m) && !results[m.id]);
-    const list = open.map(m => { const o = betOdds[m.id]; return { m, x: o && now - o.at < 36 * 3600 ? pick(m, o) : null }; });
+    const now = Date.now() / 1000, next = nextRound(ALL, ALL.filter(m => !locked(m) && !results[m.id]), m => koOf(m) / 1000), week = next ? next.mw : betableMW(), title = typeof roundName === "function" ? roundName(week) : "MW " + week;
+    const list = (next ? next.matches : []).map(m => { const o = betOdds[m.id]; return { m, x: o && now - o.at < 36 * 3600 ? pick(m, o) : null }; });
     const good = list.map(z => z.x).filter(x => x && x.level).sort((a, b) => b.prob - a.prob), rest = list.filter(z => !z.x || !z.x.level);
+    const seen = Math.max(0, ...list.map(z => (betOdds[z.m.id] || {}).at || 0));
+    const fresh = seen ? "<p>Prices updated " + new Date(seen * 1000).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + "</p>" : "";
     const safer = list.map(z => z.x && pick(z.m, z.x.o, true)).filter(x => x && x.level).sort((a, b) => b.prob - a.prob);
     const head = (t, s) => '<div class="panel-h"><h3>' + t + "</h3><small>" + s + "</small></div>";
-    return '<div class="panel"><div class="bt-hero"><h2>BETABLE · ' + esc(title) + "</h2><p>Win, draw or lose, from Kalshi and DraftKings prices</p></div>"
+    return '<div class="panel"><div class="bt-hero"><h2>BETABLE · ' + esc(title) + "</h2><p>Win, draw or lose, from Kalshi and DraftKings prices</p>" + fresh + "</div>"
       + head("Suggestions", "chance of being right") + (good.length ? good.map(card).join("") : '<div class="bt-empty">No match is safe enough to suggest.</div>')
       + (good.length > 1 ? head("Combo", "every pick must be right") + combo(good.slice(0, 2)) + (good.length > 2 ? combo(good.slice(0, 3)) : "") : "")
       + (safer.length > 1 ? head("Safer combo", "win or draw, 80%+ each") + combo(safer.slice(0, 2)) + (safer.length > 2 ? combo(safer.slice(0, 3)) : "")

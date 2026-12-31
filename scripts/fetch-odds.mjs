@@ -2,8 +2,9 @@
    Kalshi's market list and DraftKings prices shown by ESPN.
    Saved in betOdds/{match}. Prices stop changing at kick-off, so what was
    suggested can later be compared with the result.
-   Look without writing: node scripts/fetch-odds.mjs */
-import { readFileSync } from "node:fs";
+   Look without writing: node scripts/fetch-odds.mjs
+   Save (bettable-model.yml): node scripts/fetch-odds.mjs --publish */
+import { readFileSync, appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const DAY = 86400;
@@ -98,10 +99,21 @@ export async function updateOdds(dbUrl, root, authHeader, dry){
     const r = await fetch(`${dbUrl}/${root}/betOdds.json`, { method: "PATCH", headers: { "Content-Type": "application/json", ...await authHeader() }, body: JSON.stringify(odds) });
     if (!r.ok) throw new Error(`prices not saved: ${r.status}`);
   }
-  return odds;
+  /* Matches in the next two days that nobody has a price for. */
+  const now = Date.now() / 1000, missing = Object.values(fx).filter(f => { const k = kick[f.id] || f.k; return k > now + 600 && k < now + 2 * DAY && !odds[f.id]; });
+  return { odds, missing: missing.map(f => `${f.h} v ${f.a}`) };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] || "").href){
   const root = readFileSync(new URL("./fetch-results.mjs", import.meta.url), "utf8").match(/const ROOT\s*=\s*"(\w+)"/)[1];
-  console.log(JSON.stringify(await updateOdds("https://cppl2027-default-rtdb.firebaseio.com", root, null, true)));
+  const publish = process.argv.includes("--publish"), db = "https://cppl2027-default-rtdb.firebaseio.com";
+  const { firebaseAuthHeader } = await import("./firebase-token.mjs");
+  const { odds, missing } = await updateOdds(db, root, firebaseAuthHeader, !publish);
+  if (!publish) console.log(JSON.stringify(odds));
+  /* A failed run makes GitHub email the owner. */
+  if (missing.length){ console.log("[odds] PROBLEM: no price for", missing.join(", ")); process.exitCode = 1; }
+  if (publish && process.env.GITHUB_OUTPUT){
+    const at = (await get(`${db}/${root}/meta/fixtureCheck.json`))?.at || 0;
+    if (Date.now() - at > 3 * 3600e3) appendFileSync(process.env.GITHUB_OUTPUT, "wake=true\n");
+  }
 }
