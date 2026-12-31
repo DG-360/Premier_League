@@ -1396,6 +1396,8 @@ ref("players").on("value", s => {
 });
 ref("preds").on("value",   s => { preds   = s.val() || {}; if (me) paint(); });
 ref("results").on("value", s => { results = s.val() || {}; if (me) paint(); });
+let pointAdjustments = {};
+ref("pointAdjustments").on("value", s => { pointAdjustments = s.val() || {}; if (me) paint(); });
 ref("fixtures").on("value",s => { fixtureFeed = s.val() || {}; if (me) paint(); });
 ref("kickoffs").on("value",s => { koFix   = s.val() || {}; if (me) paint(); });
 ref("titles").on("value",  s => { titles  = s.val() || {}; if (me) paint(); });
@@ -1577,6 +1579,11 @@ function tallies(){
   Object.keys(players).forEach(pid => {
     t[pid].bonus = titleScore(pid).total;
     t[pid].pts  += t[pid].bonus;
+  });
+  /* One-time awards for fully missed matchweeks, kept apart from match scoring. */
+  Object.keys(players).forEach(pid => {
+    const extra = Number((pointAdjustments[pid] || {}).points) || 0;
+    t[pid].pts += extra;
   });
   return t;
 }
